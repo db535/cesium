@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cesium PLATEAU URL Direct Loader - Chiyoda</title>
+  <!-- PLATEAU公式サンプルに近い安定版の CesiumJS を使用 -->
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.117/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.117/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  <style>
+    html, body, #cesiumContainer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #050816;
+    }
+    #panel {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 10;
+      width: 470px;
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px);
+      overflow: auto;
+      color: #e5edf7;
+      background: rgba(7, 12, 24, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(12px);
+    }
+    h1 { margin: 0 0 8px; font-size: 17px; }
+    p { margin: 6px 0; color: #cbd5e1; font-size: 12px; line-height: 1.45; }
+    label { display: block; margin: 8px 0 3px; color: #a9b8cc; font-size: 11px; }
+    input, select, button {
+      width: 100%;
+      box-sizing: border-box;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(15, 23, 42, 0.95);
+      color: #e5edf7;
+      padding: 8px 9px;
+      font-size: 12px;
+      outline: none;
+    }
+    input[type="color"] { padding: 3px; height: 34px; }
+    button { cursor: pointer; border: 0; font-weight: 700; background: linear-gradient(135deg, #2563eb, #06b6d4); }
+    button.secondary { background: rgba(30, 41, 59, 0.96); border: 1px solid rgba(148, 163, 184, 0.35); }
+    button.danger { background: linear-gradient(135deg, #be123c, #ef4444); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+    #status {
+      margin-top: 9px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #bfdbfe;
+      background: rgba(37, 99, 235, 0.16);
+      border: 1px solid rgba(96, 165, 250, 0.25);
+      white-space: pre-wrap;
+    }
+    #log {
+      margin-top: 8px;
+      padding: 8px;
+      height: 110px;
+      overflow: auto;
+      border-radius: 10px;
+      background: rgba(2, 6, 23, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      color: #cbd5e1;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+    }
+    #help {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      z-index: 10;
+      max-width: 430px;
+      padding: 12px 14px;
+      color: #dbeafe;
+      background: rgba(7, 12, 24, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 16px;
+      font-size: 12px;
+      line-height: 1.55;
+      backdrop-filter: blur(12px);
+    }
+    kbd { padding: 1px 6px; border-radius: 6px; background: rgba(148, 163, 184, 0.24); border: 1px solid rgba(148, 163, 184, 0.28); }
+    #togglePanel { position: absolute; top: 12px; right: 12px; z-index: 11; width: auto; border-radius: 999px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="cesiumContainer"></div>
+  <button id="togglePanel" class="secondary">パネル表示/非表示</button>
+
+  <section id="panel">
+    <h1>千代田区 PLATEAU URL直接読込・診断版</h1>
+    <p>地形・背景画像・建物を <b>PLATEAU配信URL</b> から直接読み込みます。軽量化しつつ、建物が消えたり表示されたりしないように安定表示設定へ変更しています。初期状態では建物品質を低めにし、表示地域を千代田区の中心1/10程度に制限します。範囲外の建物は3D Tilesクリッピングで非表示にします。</p>
+
+    <label>PLATEAU Terrain URL</label>
+    <input id="terrainUrl" value="https://tile.plateauview.mlit.go.jp/terrain/" />
+
+    <label>PLATEAU Ortho / 背景画像 URL Template</label>
+    <input id="imageryUrl" value="https://tile.plateauview.mlit.go.jp/tiles/plateau-ortho-2023/{z}/{x}/{y}.png" />
+
+    <label>PLATEAU 建築物 3D Tiles URL</label>
+    <input id="tilesUrl" value="https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/tileset.json" />
+
+    <div class="row">
+      <div>
+        <label>3Dモデル品質</label>
+        <select id="qualityPreset">
+          <option value="verylow" selected>超軽量・常時表示優先</option>
+          <option value="low">軽量・常時表示優先</option>
+          <option value="medium">中品質・常時表示優先</option>
+        </select>
+      </div>
+      <div>
+        <label>表示地域</label>
+        <select id="regionPreset">
+          <option value="core" selected>中心 1/10程度</option>
+          <option value="tokyoStation">東京駅周辺 1/10程度</option>
+          <option value="imperialEast">皇居東側 1/10程度</option>
+          <option value="akihabara">秋葉原側 1/10程度</option>
+          <option value="southCore">南側 1/10程度</option>
+          <option value="all">全域</option>
+        </select>
+      </div>
+    </div>
+
+    <p>※ 建物のチラつき対策として、範囲外の建物を消すため3D Tilesクリッピングを有効化し、選択範囲内はプリロードとキャッシュ保持を強めています。</p>
+
+    <div class="row">
+      <button id="loadAll">URLから地形/建物を再読込</button>
+      <button id="testUrls" class="secondary">URL接続テスト</button>
+    </div>
+    <div class="row">
+      <button id="gotoChiyoda">千代田区へ移動</button>
+      <button id="zoomTiles" class="secondary">建物へズーム</button>
+    </div>
+    <div class="row">
+      <button id="terrainCheck" class="secondary">地形高度チェック</button>
+      <button id="preloadRegion" class="secondary">選択範囲をプリロード</button>
+    </div>
+    <div class="row">
+      <button id="startFlight">自動フライト開始</button>
+      <button id="clearObjects" class="danger">追加オブジェクト削除</button>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>配置する3Dオブジェクト</label>
+        <select id="objectType">
+          <option value="tokyoTower">東京タワー風</option>
+          <option value="skyscraper">高層ビル</option>
+          <option value="sphere">球体</option>
+          <option value="pyramid">ピラミッド</option>
+          <option value="box">キューブ</option>
+          <option value="cylinder">円柱</option>
+        </select>
+      </div>
+      <div>
+        <label>色</label>
+        <input id="objectColor" type="color" value="#ff5533" />
+      </div>
+    </div>
+    <div class="row3">
+      <div><label>幅/半径 m</label><input id="objectWidth" type="number" value="40" min="5" max="300" step="5" /></div>
+      <div><label>奥行 m</label><input id="objectDepth" type="number" value="40" min="5" max="300" step="5" /></div>
+      <div><label>高さ m</label><input id="objectHeight" type="number" value="180" min="5" max="700" step="5" /></div>
+    </div>
+    <div class="row">
+      <button id="manualMode" class="secondary">手動飛行 ON/OFF</button>
+      <button id="preloadRegion2" class="secondary">再プリロード</button>
+    </div>
+
+    <div id="status">初期化中...</div>
+    <div id="log"></div>
+  </section>
+
+  <aside id="help">
+    <strong>重要</strong><br>
+    ダブルクリックでHTMLを開いて表示されない場合は、同じフォルダで<br>
+    <code>python -m http.server 8000</code><br>
+    を実行し、<code>http://localhost:8000/このHTML名</code> で開いてください。<br><br>
+    クリック：地表上に3Dオブジェクト配置<br>
+    手動飛行：<kbd>W</kbd>/<kbd>S</kbd> 前後、<kbd>A</kbd>/<kbd>D</kbd> 左右、<kbd>Q</kbd>/<kbd>E</kbd> 上下、矢印キーで視点回転
+  </aside>
+
+  <script>
+    const CHIYODA_CENTER = { lon: 139.7530, lat: 35.6938 };
+    const STORAGE_TERRAIN_URL = "plateau_direct_terrain_url";
+    const STORAGE_TILES_URL = "plateau_direct_tiles_url";
+    const STORAGE_IMAGERY_URL = "plateau_direct_imagery_url";
+    const STORAGE_QUALITY = "plateau_direct_quality";
+    const STORAGE_REGION = "plateau_direct_region";
+    const DEFAULT_TERRAIN_URL = "https://tile.plateauview.mlit.go.jp/terrain/";
+    const DEFAULT_IMAGERY_URL = "https://tile.plateauview.mlit.go.jp/tiles/plateau-ortho-2023/{z}/{x}/{y}.png";
+    const DEFAULT_TILES_URL = "https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/13101-bldg-lod2-latest/tileset.json";
+    const MODEL_HEIGHT_REFERENCE = Cesium.HeightReference.RELATIVE_TO_GROUND;
+    const REGION_BOUNDS = {
+      all: { west: 139.7278, south: 35.6742, east: 139.7726, north: 35.7086, label: "千代田区ほぼ全域" },
+      // 1/10程度: 千代田区ラフ範囲の面積に対して、おおむね約1/10になるよう設定
+      // full width 0.0448deg, full height 0.0344deg -> 1/10 area target: width/height about 31.6%
+      core:         { west: 139.7489, south: 35.6881, east: 139.7631, north: 35.6990, label: "中心 1/10程度" },
+      tokyoStation: { west: 139.7586, south: 35.6767, east: 139.7706, north: 35.6877, label: "東京駅周辺 1/10程度" },
+      imperialEast: { west: 139.7448, south: 35.6842, east: 139.7588, north: 35.6952, label: "皇居東側 1/10程度" },
+      akihabara:    { west: 139.7610, south: 35.6970, east: 139.7728, north: 35.7081, label: "秋葉原側 1/10程度" },
+      southCore:    { west: 139.7445, south: 35.6750, east: 139.7585, north: 35.6860, label: "南側 1/10程度" }
+    };
+    const QUALITY_OPTIONS = {
+      // 点滅/消失を抑えるため、極端なLODスキップではなく「少し粗いが安定」寄りに調整
+      verylow: { maximumScreenSpaceError: 34, cacheBytes: 256 * 1024 * 1024, label: "超軽量・常時表示優先" },
+      low:     { maximumScreenSpaceError: 22, cacheBytes: 384 * 1024 * 1024, label: "軽量・常時表示優先" },
+      medium:  { maximumScreenSpaceError: 12, cacheBytes: 512 * 1024 * 1024, label: "中品質・常時表示優先" }
+    };
+
+    let viewer = null;
+    let plateauTileset = null;
+    let manualFlight = false;
+    const keys = Object.create(null);
+    const placedObjects = [];
+
+    const statusEl = document.getElementById("status");
+    const logEl = document.getElementById("log");
+    const terrainUrlInput = document.getElementById("terrainUrl");
+    const imageryUrlInput = document.getElementById("imageryUrl");
+    const tilesUrlInput = document.getElementById("tilesUrl");
+    const qualityPresetInput = document.getElementById("qualityPreset");
+    const regionPresetInput = document.getElementById("regionPreset");
+
+    terrainUrlInput.value = localStorage.getItem(STORAGE_TERRAIN_URL) || DEFAULT_TERRAIN_URL;
+    imageryUrlInput.value = localStorage.getItem(STORAGE_IMAGERY_URL) || DEFAULT_IMAGERY_URL;
+    tilesUrlInput.value = localStorage.getItem(STORAGE_TILES_URL) || DEFAULT_TILES_URL;
+    qualityPresetInput.value = localStorage.getItem(STORAGE_QUALITY) || "verylow";
+    regionPresetInput.value = localStorage.getItem(STORAGE_REGION) || "core";
+
+    function setStatus(message) { statusEl.textContent = message; }
+    function log(message) {
+      const line = `[${new Date().toLocaleTimeString()}] ${message}`;
+      console.log(line);
+      logEl.textContent += line + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    function colorFromPicker(alpha = 0.92) { return Cesium.Color.fromCssColorString(document.getElementById("objectColor").value).withAlpha(alpha); }
+    function meterInput(id, fallback) { const v = Number(document.getElementById(id).value); return Number.isFinite(v) && v > 0 ? v : fallback; }
+
+    function saveUrls() {
+      localStorage.setItem(STORAGE_TERRAIN_URL, terrainUrlInput.value.trim());
+      localStorage.setItem(STORAGE_IMAGERY_URL, imageryUrlInput.value.trim());
+      localStorage.setItem(STORAGE_TILES_URL, tilesUrlInput.value.trim());
+      localStorage.setItem(STORAGE_QUALITY, qualityPresetInput.value);
+      localStorage.setItem(STORAGE_REGION, regionPresetInput.value);
+    }
+
+    function createViewer() {
+      // デフォルトViewerはIon imageryを取りに行く場合があるため、Ion不要のNaturalEarthIIをベースにする。
+      const naturalEarthProvider = Cesium.TileMapServiceImageryProvider.fromUrl(
+        Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII")
+      );
+
+      viewer = new Cesium.Viewer("cesiumContainer", {
+        animation: false,
+        timeline: false,
+        baseLayerPicker: false,
+        geocoder: false,
+        homeButton: false,
+        sceneModePicker: false,
+        navigationHelpButton: false,
+        fullscreenButton: true,
+        imageryProvider: naturalEarthProvider,
+        terrainProvider: new Cesium.EllipsoidTerrainProvider()
+      });
+
+      viewer.scene.globe.depthTestAgainstTerrain = false; // 地形との深度競合で建物が消えるのを防ぐ
+      viewer.scene.highDynamicRange = true;
+      viewer.scene.fog.enabled = true;
+      viewer.scene.requestRenderMode = false;
+      applyRegionLimit();
+      log("Viewer created without Cesium ion dependencies.");
+    }
+
+
+    function currentRegion() {
+      return REGION_BOUNDS[regionPresetInput.value] || REGION_BOUNDS.core;
+    }
+
+    function applyRegionLimit() {
+      const b = currentRegion();
+      const rectangle = Cesium.Rectangle.fromDegrees(b.west, b.south, b.east, b.north);
+      // 地形・背景画像の描画対象を範囲に限定し、不要なタイル取得を抑える。
+      viewer.scene.globe.cartographicLimitRectangle = rectangle;
+      log(`Region limited: ${b.label} (${b.west}, ${b.south}, ${b.east}, ${b.north})`);
+      return rectangle;
+    }
+
+    function applyTilesetStabilitySettings(tileset) {
+      // 範囲内の建物を常時表示しやすくしつつ、範囲外は確実に非表示にする。
+      tileset.show = true;
+      tileset.debugShowBoundingVolume = false;
+      tileset.preloadWhenHidden = true;
+      tileset.preloadFlightDestinations = true;
+      tileset.foveatedScreenSpaceError = false;
+      tileset.cullRequestsWhileMoving = false;
+      tileset.dynamicScreenSpaceError = false;
+      tileset.skipLevelOfDetail = false;
+      applyTilesetRegionClipping(tileset);
+      log("3D Tiles always-visible + region clipping mode enabled.");
+    }
+
+    function selectedRegionRectangle() {
+      const b = currentRegion();
+      return Cesium.Rectangle.fromDegrees(b.west, b.south, b.east, b.north);
+    }
+
+    function applyTilesetRegionClipping(tileset) {
+      const b = currentRegion();
+      if (regionPresetInput.value === "all") {
+        tileset.clippingPlanes = undefined;
+        log("3D Tiles clipping disabled: all region selected.");
+        return;
+      }
+
+      const centerLon = (b.west + b.east) / 2;
+      const centerLat = (b.south + b.north) / 2;
+      const metersPerDegLat = 111320;
+      const metersPerDegLon = 111320 * Math.cos(Cesium.Math.toRadians(centerLat));
+      const halfWidth = ((b.east - b.west) / 2) * metersPerDegLon;
+      const halfHeight = ((b.north - b.south) / 2) * metersPerDegLat;
+      const modelMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(
+        Cesium.Cartesian3.fromDegrees(centerLon, centerLat, 0)
+      );
+
+      // ENUローカル座標で ±halfWidth / ±halfHeight の箱を作る。
+      // CesiumのClippingPlaneは normal dot position + distance < 0 側をクリップするため、
+      // 内側が残る向きになるよう4平面を設定する。
+      tileset.clippingPlanes = new Cesium.ClippingPlaneCollection({
+        modelMatrix,
+        unionClippingRegions: false,
+        edgeWidth: 0,
+        planes: [
+          new Cesium.ClippingPlane(new Cesium.Cartesian3( 1.0,  0.0, 0.0), halfWidth),
+          new Cesium.ClippingPlane(new Cesium.Cartesian3(-1.0,  0.0, 0.0), halfWidth),
+          new Cesium.ClippingPlane(new Cesium.Cartesian3( 0.0,  1.0, 0.0), halfHeight),
+          new Cesium.ClippingPlane(new Cesium.Cartesian3( 0.0, -1.0, 0.0), halfHeight)
+        ]
+      });
+      log(`3D Tiles clipping enabled: ${b.label}`);
+    }
+
+    async function preloadSelectedRegionTiles() {
+      if (!plateauTileset) return;
+      const b = currentRegion();
+      const lon = (b.west + b.east) / 2;
+      const lat = (b.south + b.north) / 2;
+      log("Preloading selected 1/10 region tiles...");
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(lon, lat, regionPresetInput.value === "all" ? 1200 : 420),
+        orientation: { heading: Cesium.Math.toRadians(20), pitch: Cesium.Math.toRadians(-58), roll: 0 },
+        duration: 0.9
+      });
+
+      let stableTicks = 0;
+      await new Promise((resolve) => {
+        const remove = plateauTileset.tileLoadProgressEvent.addEventListener((pending) => {
+          setStatus(`選択1/10範囲の3D建物をプリロード中... 未読込タイル: ${pending}`);
+          if (pending === 0) {
+            stableTicks += 1;
+            if (stableTicks >= 2) {
+              remove();
+              resolve();
+            }
+          } else {
+            stableTicks = 0;
+          }
+        });
+        setTimeout(() => { remove(); resolve(); }, 10000);
+      });
+      setStatus("選択1/10範囲内の3D建物をプリロードしました。範囲外の建物はクリッピングで非表示です。");
+      log("Preload finished or timed out.");
+    }
+
+    async function loadTerrainFromUrl() {
+      const terrainUrl = terrainUrlInput.value.trim();
+      setStatus("PLATEAU TerrainをURLから読み込み中...\n" + terrainUrl);
+      log("Loading terrain: " + terrainUrl);
+
+      try {
+        const terrainProvider = await Cesium.CesiumTerrainProvider.fromUrl(terrainUrl, {
+          requestVertexNormals: true,
+          requestWaterMask: false
+        });
+        viewer.terrainProvider = terrainProvider;
+        applyRegionLimit();
+        log("Terrain loaded successfully.");
+        setStatus("PLATEAU TerrainをURLから読み込みました。");
+        return true;
+      } catch (error) {
+        console.error(error);
+        log("Terrain load failed: " + error.message);
+        setStatus("PLATEAU Terrain読込失敗: " + error.message + "\nURL/CORS/ネットワークを確認してください。");
+        return false;
+      }
+    }
+
+    async function loadImageryFromUrl() {
+      const imageryUrl = imageryUrlInput.value.trim();
+      setStatus("PLATEAU Ortho画像をURLから読み込み中...\n" + imageryUrl);
+      log("Loading imagery: " + imageryUrl);
+      try {
+        viewer.imageryLayers.removeAll();
+        const imageProvider = new Cesium.UrlTemplateImageryProvider({
+          url: imageryUrl,
+          maximumLevel: 19,
+          tilingScheme: new Cesium.WebMercatorTilingScheme()
+        });
+        viewer.imageryLayers.addImageryProvider(imageProvider);
+        applyRegionLimit();
+        log("Imagery loaded successfully.");
+        setStatus("PLATEAU Ortho画像を読み込みました。水色一色ではなく写真/地図画像が表示されます。");
+        return true;
+      } catch (error) {
+        console.error(error);
+        log("Imagery load failed: " + error.message);
+        setStatus("PLATEAU Ortho画像読込失敗: " + error.message + "\n背景が水色に見える場合は画像レイヤーの読込失敗です。");
+        return false;
+      }
+    }
+
+    async function loadTilesetFromUrl() {
+      const tilesUrl = tilesUrlInput.value.trim();
+      setStatus("PLATEAU建築物3D TilesをURLから読み込み中...\n" + tilesUrl);
+      log("Loading 3D Tiles: " + tilesUrl);
+
+      try {
+        if (plateauTileset) {
+          viewer.scene.primitives.remove(plateauTileset);
+          plateauTileset = null;
+        }
+
+        const q = QUALITY_OPTIONS[qualityPresetInput.value] || QUALITY_OPTIONS.verylow;
+        plateauTileset = await Cesium.Cesium3DTileset.fromUrl(tilesUrl, {
+          maximumScreenSpaceError: q.maximumScreenSpaceError,
+          // 点滅対策: LODの飛ばし読みをやめ、親子タイルの切替を安定させる
+          skipLevelOfDetail: false,
+          immediatelyLoadDesiredLevelOfDetail: false,
+          loadSiblings: true,
+          preferLeaves: false,
+          preloadWhenHidden: true,
+          preloadFlightDestinations: true,
+          foveatedScreenSpaceError: false,
+          // 点滅対策: カメラ移動中のリクエスト抑制を無効化
+          cullRequestsWhileMoving: false,
+          cullWithChildrenBounds: false,
+          // 点滅対策: 動的SSEで急に粗く/細かくなるのを避ける
+          dynamicScreenSpaceError: false,
+          // タイル破棄を抑えて、範囲内建物の常時表示を優先
+          cacheBytes: q.cacheBytes,
+          maximumCacheOverflowBytes: q.cacheBytes * 2
+        });
+        applyTilesetStabilitySettings(plateauTileset);
+        viewer.scene.primitives.add(plateauTileset);
+
+        if (plateauTileset.readyPromise) {
+          await plateauTileset.readyPromise;
+        }
+
+        log("3D Tiles loaded. Bounding sphere radius: " + plateauTileset.boundingSphere.radius.toFixed(2));
+        setStatus("PLATEAU建築物3D TilesをURLから読み込みました。\n建物が見えない場合は『建物へズーム』を押してください。");
+        return true;
+      } catch (error) {
+        console.error(error);
+        log("3D Tiles load failed: " + error.message);
+        setStatus("PLATEAU 3D Tiles読込失敗: " + error.message + "\nURL/CORS/ネットワークを確認してください。");
+        return false;
+      }
+    }
+
+    async function loadAll() {
+      saveUrls();
+      await loadTerrainFromUrl();
+      await loadImageryFromUrl();
+      await loadTilesetFromUrl();
+      flyToChiyoda();
+    }
+
+    async function testUrls() {
+      saveUrls();
+      logEl.textContent = "";
+      setStatus("URL接続テスト中...");
+      const tests = [
+        { name: "terrain layer.json", url: terrainUrlInput.value.trim().replace(/\/$/, "") + "/layer.json" },
+        { name: "ortho sample tile", url: imageryUrlInput.value.trim().replace("{z}", "15").replace("{x}", "29100").replace("{y}", "12904") },
+        { name: "buildings tileset.json", url: tilesUrlInput.value.trim() }
+      ];
+      for (const t of tests) {
+        try {
+          log("Fetch test: " + t.name + " -> " + t.url);
+          const res = await fetch(t.url, { method: "GET", mode: "cors" });
+          log(`${t.name}: HTTP ${res.status} ${res.ok ? "OK" : "NG"}`);
+          if (res.ok) {
+            const text = await res.text();
+            log(`${t.name}: received ${text.length} chars`);
+          }
+        } catch (error) {
+          log(`${t.name}: FAILED - ${error.message}`);
+        }
+      }
+      setStatus("URL接続テスト完了。下のログを確認してください。");
+    }
+
+    function addChiyodaBoundary() {
+      const boundary = [
+        139.7298, 35.7041, 139.7384, 35.7075, 139.7523, 35.7086,
+        139.7679, 35.7040, 139.7726, 35.6956, 139.7718, 35.6841,
+        139.7655, 35.6768, 139.7532, 35.6742, 139.7412, 35.6756,
+        139.7310, 35.6816, 139.7278, 35.6922
+      ];
+
+      viewer.entities.add({
+        name: "千代田区 ラフ境界",
+        polygon: {
+          hierarchy: Cesium.Cartesian3.fromDegreesArray(boundary),
+          material: Cesium.Color.CYAN.withAlpha(0.025),
+          outline: true,
+          outlineColor: Cesium.Color.CYAN,
+          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND
+        }
+      });
+      viewer.entities.add({
+        name: "千代田区ラベル",
+        position: Cesium.Cartesian3.fromDegrees(CHIYODA_CENTER.lon, CHIYODA_CENTER.lat, 220),
+        label: {
+          text: "Chiyoda City / 千代田区",
+          font: "20px sans-serif",
+          fillColor: Cesium.Color.WHITE,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 3,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+          disableDepthTestDistance: Number.POSITIVE_INFINITY
+        }
+      });
+    }
+
+    function createTokyoTower(lon, lat, height, width, color) {
+      const entities = [];
+      entities.push(viewer.entities.add({
+        name: "東京タワー風 / 下部",
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, height * 0.22),
+        cylinder: { length: height * 0.44, topRadius: width * 0.22, bottomRadius: width * 0.72, material: color, outline: true, outlineColor: Cesium.Color.WHITE.withAlpha(0.7), heightReference: MODEL_HEIGHT_REFERENCE }
+      }));
+      entities.push(viewer.entities.add({
+        name: "東京タワー風 / 上部",
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, height * 0.65),
+        cylinder: { length: height * 0.42, topRadius: width * 0.09, bottomRadius: width * 0.25, material: Cesium.Color.WHITE.withAlpha(0.96), outline: true, outlineColor: color, heightReference: MODEL_HEIGHT_REFERENCE }
+      }));
+      entities.push(viewer.entities.add({
+        name: "東京タワー風 / 展望台",
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, height * 0.46),
+        box: { dimensions: new Cesium.Cartesian3(width * 0.72, width * 0.72, Math.max(10, height * 0.07)), material: Cesium.Color.ORANGE.withAlpha(0.92), outline: true, outlineColor: Cesium.Color.WHITE, heightReference: MODEL_HEIGHT_REFERENCE }
+      }));
+      entities.push(viewer.entities.add({
+        name: "東京タワー風 / アンテナ",
+        position: Cesium.Cartesian3.fromDegrees(lon, lat, height * 0.91),
+        cylinder: { length: height * 0.18, topRadius: width * 0.025, bottomRadius: width * 0.04, material: Cesium.Color.RED.withAlpha(0.95), heightReference: MODEL_HEIGHT_REFERENCE }
+      }));
+      return entities;
+    }
+
+    function isInsideSelectedRegion(lon, lat) {
+      const b = currentRegion();
+      return lon >= b.west && lon <= b.east && lat >= b.south && lat <= b.north;
+    }
+
+    function createObjectAt(lon, lat) {
+      if (!isInsideSelectedRegion(lon, lat)) {
+        setStatus("選択範囲外なので3Dオブジェクトは配置しません。表示地域を変更するか、範囲内をクリックしてください。");
+        return;
+      }
+      const type = document.getElementById("objectType").value;
+      const width = meterInput("objectWidth", 40);
+      const depth = meterInput("objectDepth", width);
+      const height = meterInput("objectHeight", 120);
+      const color = colorFromPicker();
+      const names = { tokyoTower: "東京タワー風", skyscraper: "高層ビル", sphere: "球体", pyramid: "ピラミッド", box: "キューブ", cylinder: "円柱" };
+      let created = [];
+
+      if (type === "tokyoTower") {
+        created = createTokyoTower(lon, lat, height, width, color);
+      } else if (type === "sphere") {
+        created.push(viewer.entities.add({ name: names[type], position: Cesium.Cartesian3.fromDegrees(lon, lat, height / 2), ellipsoid: { radii: new Cesium.Cartesian3(width / 2, width / 2, height / 2), material: color, outline: true, outlineColor: Cesium.Color.WHITE.withAlpha(0.65), heightReference: MODEL_HEIGHT_REFERENCE } }));
+      } else if (type === "pyramid") {
+        created.push(viewer.entities.add({ name: names[type], position: Cesium.Cartesian3.fromDegrees(lon, lat, height / 2), cylinder: { length: height, topRadius: 0, bottomRadius: width / 1.35, slices: 4, numberOfVerticalLines: 4, material: color, outline: true, outlineColor: Cesium.Color.WHITE.withAlpha(0.65), heightReference: MODEL_HEIGHT_REFERENCE } }));
+      } else if (type === "cylinder") {
+        created.push(viewer.entities.add({ name: names[type], position: Cesium.Cartesian3.fromDegrees(lon, lat, height / 2), cylinder: { length: height, topRadius: width / 2, bottomRadius: width / 2, material: color, outline: true, outlineColor: Cesium.Color.WHITE.withAlpha(0.65), heightReference: MODEL_HEIGHT_REFERENCE } }));
+      } else {
+        created.push(viewer.entities.add({ name: names[type], position: Cesium.Cartesian3.fromDegrees(lon, lat, height / 2), box: { dimensions: new Cesium.Cartesian3(width, depth, height), material: color, outline: true, outlineColor: Cesium.Color.WHITE.withAlpha(0.65), heightReference: MODEL_HEIGHT_REFERENCE } }));
+      }
+      placedObjects.push(...created);
+      setStatus(`${names[type]}を配置しました: lon ${lon.toFixed(6)}, lat ${lat.toFixed(6)}`);
+    }
+
+    function addInitialObjects() {
+      // 初期サンプルも選択範囲内だけに配置する。範囲外に見える自作3Dモデルを防止。
+      const samples = [
+        { type: "tower", lon: 139.7548, lat: 35.6932 },
+        { type: "box", lon: 139.7585, lat: 35.6910 }
+      ];
+      for (const sample of samples) {
+        if (!isInsideSelectedRegion(sample.lon, sample.lat)) continue;
+        if (sample.type === "tower") {
+          createTokyoTower(sample.lon, sample.lat, 180, 42, Cesium.Color.RED.withAlpha(0.95)).forEach(e => placedObjects.push(e));
+        } else {
+          placedObjects.push(viewer.entities.add({
+            name: "サンプル高層ビル",
+            position: Cesium.Cartesian3.fromDegrees(sample.lon, sample.lat, 80),
+            box: { dimensions: new Cesium.Cartesian3(45, 45, 160), material: Cesium.Color.ROYALBLUE.withAlpha(0.75), outline: true, outlineColor: Cesium.Color.WHITE, heightReference: MODEL_HEIGHT_REFERENCE }
+          }));
+        }
+      }
+    }
+
+    function setupEvents() {
+      const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+      handler.setInputAction((movement) => {
+        let cartesian = viewer.scene.pickPosition(movement.position);
+        if (!Cesium.defined(cartesian)) {
+          const ray = viewer.camera.getPickRay(movement.position);
+          cartesian = viewer.scene.globe.pick(ray, viewer.scene);
+        }
+        if (!Cesium.defined(cartesian)) return;
+        const c = Cesium.Cartographic.fromCartesian(cartesian);
+        createObjectAt(Cesium.Math.toDegrees(c.longitude), Cesium.Math.toDegrees(c.latitude));
+      }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+      qualityPresetInput.addEventListener("change", () => { saveUrls(); setStatus("品質設定を保存しました。『URLから地形/建物を再読込』を押すと反映されます。"); });
+      regionPresetInput.addEventListener("change", () => {
+        saveUrls();
+        applyRegionLimit();
+        if (plateauTileset) applyTilesetRegionClipping(plateauTileset);
+        setStatus("表示地域を保存しました。範囲外の建物を消すため、『URLから地形/建物を再読込』または『選択範囲をプリロード』を押してください。");
+      });
+      document.getElementById("loadAll").addEventListener("click", loadAll);
+      document.getElementById("testUrls").addEventListener("click", testUrls);
+      document.getElementById("gotoChiyoda").addEventListener("click", flyToChiyoda);
+      document.getElementById("zoomTiles").addEventListener("click", () => {
+        const b = currentRegion();
+        viewer.camera.flyTo({
+          destination: selectedRegionRectangle(),
+          orientation: { heading: Cesium.Math.toRadians(20), pitch: Cesium.Math.toRadians(-50), roll: 0 },
+          duration: 1.6
+        });
+      });
+      document.getElementById("terrainCheck").addEventListener("click", checkTerrainHeight);
+      document.getElementById("preloadRegion").addEventListener("click", preloadSelectedRegionTiles);
+      const preloadRegion2 = document.getElementById("preloadRegion2");
+      if (preloadRegion2) preloadRegion2.addEventListener("click", preloadSelectedRegionTiles);
+      document.getElementById("startFlight").addEventListener("click", startAutoFlight);
+      document.getElementById("togglePanel").addEventListener("click", () => document.getElementById("panel").classList.toggle("hidden"));
+      document.getElementById("clearObjects").addEventListener("click", () => {
+        for (const e of placedObjects) viewer.entities.remove(e);
+        placedObjects.length = 0;
+        setStatus("追加オブジェクトを削除しました。");
+      });
+      document.getElementById("manualMode").addEventListener("click", () => {
+        manualFlight = !manualFlight;
+        viewer.scene.screenSpaceCameraController.enableRotate = !manualFlight;
+        viewer.scene.screenSpaceCameraController.enableTranslate = !manualFlight;
+        setStatus(manualFlight ? "手動飛行ON" : "手動飛行OFF");
+      });
+
+      document.addEventListener("keydown", e => { keys[e.code] = true; });
+      document.addEventListener("keyup", e => { keys[e.code] = false; });
+
+      viewer.clock.onTick.addEventListener(() => {
+        if (!manualFlight) return;
+        const camera = viewer.camera;
+        const height = Cesium.Cartographic.fromCartesian(camera.position).height;
+        const moveRate = Math.max(8, height / 90);
+        const turnRate = Cesium.Math.toRadians(0.55);
+        if (keys.KeyW) camera.moveForward(moveRate);
+        if (keys.KeyS) camera.moveBackward(moveRate);
+        if (keys.KeyA) camera.moveLeft(moveRate);
+        if (keys.KeyD) camera.moveRight(moveRate);
+        if (keys.KeyQ) camera.moveUp(moveRate);
+        if (keys.KeyE) camera.moveDown(moveRate);
+        if (keys.ArrowLeft) camera.lookLeft(turnRate);
+        if (keys.ArrowRight) camera.lookRight(turnRate);
+        if (keys.ArrowUp) camera.lookUp(turnRate);
+        if (keys.ArrowDown) camera.lookDown(turnRate);
+      });
+    }
+
+    async function checkTerrainHeight() {
+      try {
+        const positions = [
+          Cesium.Cartographic.fromDegrees(139.7530, 35.6938),
+          Cesium.Cartographic.fromDegrees(139.7454, 35.6895),
+          Cesium.Cartographic.fromDegrees(139.7652, 35.6880)
+        ];
+        const sampled = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, positions);
+        const text = sampled.map((p, i) => `P${i + 1}: ${Number.isFinite(p.height) ? p.height.toFixed(2) : "N/A"}m`).join(" / ");
+        setStatus("地形高度: " + text);
+        log("Terrain sample: " + text);
+      } catch (error) {
+        console.error(error);
+        log("Terrain sample failed: " + error.message);
+        setStatus("地形高度チェック失敗: " + error.message);
+      }
+    }
+
+    function flyToChiyoda() {
+      const b = currentRegion();
+      const lon = (b.west + b.east) / 2;
+      const lat = (b.south + b.north) / 2;
+      const regionScale = regionPresetInput.value === "all" ? 1500 : 950;
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(lon, lat, regionScale),
+        orientation: { heading: Cesium.Math.toRadians(28), pitch: Cesium.Math.toRadians(-55), roll: 0 },
+        duration: 2.2
+      });
+    }
+
+    function startAutoFlight() {
+      setStatus("自動フライト中...");
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(139.7465, 35.7000, 1150),
+        orientation: { heading: Cesium.Math.toRadians(115), pitch: Cesium.Math.toRadians(-38), roll: 0 },
+        duration: 2.0,
+        complete: () => viewer.camera.flyTo({
+          destination: Cesium.Cartesian3.fromDegrees(139.7652, 35.6880, 850),
+          orientation: { heading: Cesium.Math.toRadians(235), pitch: Cesium.Math.toRadians(-25), roll: 0 },
+          duration: 4.0,
+          complete: () => viewer.camera.flyTo({
+            destination: Cesium.Cartesian3.fromDegrees(CHIYODA_CENTER.lon, CHIYODA_CENTER.lat, 520),
+            orientation: { heading: Cesium.Math.toRadians(20), pitch: Cesium.Math.toRadians(-20), roll: 0 },
+            duration: 3.5,
+            complete: () => setStatus("自動フライト完了")
+          })
+        })
+      });
+    }
+
+    window.addEventListener("error", (event) => {
+      console.error(event.error || event.message);
+      log("Global error: " + event.message);
+      setStatus("エラー: " + event.message);
+    });
+
+    (async function main() {
+      try {
+        createViewer();
+        addChiyodaBoundary();
+        setupEvents();
+        addInitialObjects();
+        flyToChiyoda();
+        await loadAll();
+      } catch (error) {
+        console.error(error);
+        log("Main failed: " + error.message);
+        setStatus("初期化失敗: " + error.message);
+      }
+    })();
+  </script>
+</body>
+</html>
